@@ -905,7 +905,10 @@ class Heizungsregler:
             if anzahl and not wohn_ok:
                 self.grund = f"{raum_txt} Wärme – das Bad allein startet die Therme nicht"
             elif wartend and len(namen) >= noetig:
-                ab = dt_util.as_local(min(wartend)).strftime("%H:%M")
+                frei_ab = min(wartend)
+                if pause_bis and pause_bis > frei_ab:
+                    frei_ab = pause_bis
+                ab = dt_util.as_local(frei_ab).strftime("%H:%M")
                 self.grund = (
                     f"{raum_txt} Wärme – Freigabe ab {ab} Uhr "
                     f"(Bedarf muss {int(w['bedarf_verzoegerung'])} min anstehen)"
