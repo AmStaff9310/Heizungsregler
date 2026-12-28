@@ -71,6 +71,7 @@ from .const import (
     PHASE_RUHE,
     SCHALTER,
     SPEICHER_VERSION,
+    STARTPHASE_S,
     ST_BEDARF,
     ST_BEREIT,
     ST_BLOCK,
@@ -163,6 +164,7 @@ class Heizungsregler:
         self.fertig_im_block: set[str] = set()
 
         # Nur im Speicher
+        self._gestartet_um: datetime | None = None
         self._letzter_befehl: datetime | None = None
         self._manuell_start = False
         self._manuell_ende = False
@@ -237,6 +239,7 @@ class Heizungsregler:
     async def async_erste_auswertung(self) -> None:
         """Nach dem Anlegen der Entitäten einmal sofort auswerten."""
         self._gestartet = True
+        self._gestartet_um = dt_util.utcnow()
         await self._async_auswerten()
 
     # ------------------------------------------------------------ Speicherung
@@ -487,7 +490,11 @@ class Heizungsregler:
             anhebung = self.anhebungen.get(eid)
             soll_eigen = anhebung["orig"] if anhebung else soll
             bedarf = False
-            if modus not in _UNGUELTIG and modus != "off":
+            if modus in _UNGUELTIG:
+                # Thermostat gerade nicht erreichbar (z. B. nach Neustart):
+                # letzten bekannten Bedarf behalten statt ihn zu verwerfen
+                bedarf = eid in self.bedarf_seit
+            elif modus != "off":
                 if anhebung:
                     bedarf = ist is not None and soll_eigen is not None and ist < soll_eigen
                 elif aktion is not None:
@@ -805,7 +812,11 @@ class Heizungsregler:
                 self._block_ende(
                     jetzt, True, f"Takt-Wächter: {self.starts_im_block} Brennerstarts im Block"
                 )
-            elif laufzeit >= mindest and not weiter_gewuenscht:
+            elif (
+                laufzeit >= mindest
+                and not weiter_gewuenscht
+                and not self._in_startphase(jetzt)
+            ):
                 self._block_ende(jetzt, False, "kein Raum braucht mehr Wärme")
         else:
             if self._manuell_start:
@@ -884,15 +895,36 @@ class Heizungsregler:
             self.grund = f"Pause bis {bis} Uhr, dann Freigabe ({anzahl} Räume mit Bedarf)"
         elif irgendein_bedarf:
             self.status = ST_BEDARF
-            self.grund = (
-                f"Bedarf wird gesammelt: {len(namen)} Raum/Räume, nötig {noetig}"
-                + (" (Bad allein reicht nicht)" if anzahl and not wohn_ok else "")
-            )
+            wartend = [
+                self.bedarf_seit[r["entity_id"]] + verzoegerung
+                for r in self.raeume_info
+                if r["bedarf"] and r["entity_id"] in self.bedarf_seit
+                and jetzt - self.bedarf_seit[r["entity_id"]] < verzoegerung
+            ]
+            raum_txt = "1 Raum braucht" if len(namen) == 1 else f"{len(namen)} Räume brauchen"
+            if anzahl and not wohn_ok:
+                self.grund = f"{raum_txt} Wärme – das Bad allein startet die Therme nicht"
+            elif wartend and len(namen) >= noetig:
+                ab = dt_util.as_local(min(wartend)).strftime("%H:%M")
+                self.grund = (
+                    f"{raum_txt} Wärme – Freigabe ab {ab} Uhr "
+                    f"(Bedarf muss {int(w['bedarf_verzoegerung'])} min anstehen)"
+                )
+            else:
+                self.grund = f"{raum_txt} Wärme – warte auf {noetig} Räume oder einen deutlich zu kalten"
+
         else:
             self.status = ST_BEREIT
             self.grund = f"Kein Raum braucht Wärme · {aussen_txt}"
         self._zeiten(jetzt)
         self._speichern()
+
+    def _in_startphase(self, jetzt: datetime) -> bool:
+        """Kurz nach dem Start sind noch nicht alle Thermostate gemeldet."""
+        return (
+            self._gestartet_um is not None
+            and (jetzt - self._gestartet_um).total_seconds() < STARTPHASE_S
+        )
 
     def _zeiten(self, jetzt: datetime) -> None:
         w = self.werte

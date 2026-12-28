@@ -446,3 +446,33 @@ async def test_entfernen_loescht_speicher(hass: HomeAssistant, anlage, hass_stor
     await hass.config_entries.async_remove(entry.entry_id)
     await hass.async_block_till_done()
     assert f"{DOMAIN}.{entry.entry_id}" not in hass_storage
+
+
+async def test_neustart_mit_fehlenden_thermostaten_beendet_block_nicht(hass: HomeAssistant, anlage, freezer) -> None:
+    entry = await einrichten(hass)
+    raum(hass, WOHN, 20.0, 21.0, "heating")
+    raum(hass, KUECHE, 20.0, 21.0, "heating")
+    await weiter(hass, freezer, 30)
+    assert zustand(hass, FREIGABE) == "on"
+    # Thermostate nach Neustart kurz nicht erreichbar
+    hass.states.async_set(WOHN, "unavailable")
+    hass.states.async_set(KUECHE, "unavailable")
+    hass.states.async_set(BAD, "unavailable")
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    await weiter(hass, freezer, 1)
+    assert zustand(hass, FREIGABE) == "on"
+    raum(hass, WOHN, 20.2, 24.0, "heating")
+    raum(hass, KUECHE, 20.2, 24.0, "heating")
+    raum(hass, BAD, 20.0, 22.0, "idle")
+    await weiter(hass, freezer, 2)
+    assert zustand(hass, FREIGABE) == "on"
+
+
+async def test_wartetext_mit_uhrzeit(hass: HomeAssistant, anlage, freezer) -> None:
+    await einrichten(hass)
+    raum(hass, WOHN, 20.0, 21.0, "heating")
+    raum(hass, KUECHE, 20.6, 21.0, "heating")
+    await weiter(hass, freezer, 2)
+    grund = hass.states.get("sensor.heizungsregler_status").attributes["grund"]
+    assert "Freigabe ab" in grund and "10 min" in grund
