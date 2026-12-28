@@ -1,0 +1,214 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Heizungsregler einrichten",
+        "description": "Die Therme wird nur noch in Blöcken freigegeben. Pflicht sind der Freigabe-Schalter, das Flammensignal und die Thermostate der Räume.",
+        "data": {
+          "freigabe_schalter": "Freigabe der Therme (Sperrkontakt)",
+          "flamme": "Flamme (Brenner an)",
+          "raeume": "Thermostate der Räume",
+          "nicht_allein": "Räume, die allein nicht starten dürfen (z. B. Bad)",
+          "sicherheit_sensor": "Sicherheitsfühler (z. B. Treppenhaus oben)",
+          "aussen_sensor": "Außenfühler",
+          "aussen_mittel": "Außentemperatur-Mittel (z. B. 12 h)",
+          "wetter": "Wetter (Ersatz, wenn der Außenfühler ausfällt)",
+          "warmwasser_ventil": "3-Wege-Ventil Warmwasser (Starts dafür nicht im Block zählen)",
+          "kesselstatus": "Kesselstatus",
+          "vorlauf": "Vorlauftemperatur",
+          "ruecklauf": "Rücklauftemperatur",
+          "hand_umschalter": "Hand-Umschalter (Hand On / Hand Off / Auto)"
+        }
+      }
+    },
+    "error": {
+      "keine_raeume": "Bitte mindestens ein Thermostat auswählen."
+    },
+    "abort": {
+      "already_configured": "Für diesen Freigabe-Schalter gibt es schon einen Heizungsregler."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Heizungsregler – Entitäten",
+        "description": "Die Therme wird nur noch in Blöcken freigegeben. Pflicht sind der Freigabe-Schalter, das Flammensignal und die Thermostate der Räume.",
+        "data": {
+          "freigabe_schalter": "Freigabe der Therme (Sperrkontakt)",
+          "flamme": "Flamme (Brenner an)",
+          "raeume": "Thermostate der Räume",
+          "nicht_allein": "Räume, die allein nicht starten dürfen (z. B. Bad)",
+          "sicherheit_sensor": "Sicherheitsfühler (z. B. Treppenhaus oben)",
+          "aussen_sensor": "Außenfühler",
+          "aussen_mittel": "Außentemperatur-Mittel (z. B. 12 h)",
+          "wetter": "Wetter (Ersatz, wenn der Außenfühler ausfällt)",
+          "warmwasser_ventil": "3-Wege-Ventil Warmwasser (Starts dafür nicht im Block zählen)",
+          "kesselstatus": "Kesselstatus",
+          "vorlauf": "Vorlauftemperatur",
+          "ruecklauf": "Rücklauftemperatur",
+          "hand_umschalter": "Hand-Umschalter (Hand On / Hand Off / Auto)"
+        }
+      }
+    },
+    "error": {
+      "keine_raeume": "Bitte mindestens ein Thermostat auswählen."
+    }
+  },
+  "entity": {
+    "number": {
+      "heizgrenze": {
+        "name": "Heizgrenze"
+      },
+      "hysterese": {
+        "name": "Hysterese Heizgrenze"
+      },
+      "raeume_noetig": {
+        "name": "Räume für Freigabe"
+      },
+      "bedarf_verzoegerung": {
+        "name": "Bedarf muss anstehen"
+      },
+      "kaelteregel": {
+        "name": "Ein Raum reicht unter"
+      },
+      "sicherheit_temp": {
+        "name": "Sicherheit unter"
+      },
+      "mindestlaufzeit": {
+        "name": "Mindestlaufzeit"
+      },
+      "mindestpause": {
+        "name": "Mindestpause"
+      },
+      "max_starts_block": {
+        "name": "Takt-Wächter Starts"
+      },
+      "pause_plus": {
+        "name": "Pause verlängern um"
+      },
+      "pause_max": {
+        "name": "Pause höchstens"
+      },
+      "ventil_anhebung": {
+        "name": "Ventil-Anhebung"
+      },
+      "ventil_max": {
+        "name": "Ventil-Anhebung bis höchstens"
+      },
+      "ziel_starts_tag": {
+        "name": "Ziel Starts pro Tag"
+      },
+      "kaminofen_dauer": {
+        "name": "Kaminofen-Dauer"
+      }
+    },
+    "switch": {
+      "regler_aktiv": {
+        "name": "Regler aktiv"
+      },
+      "ventile_oeffnen": {
+        "name": "Ventile im Heizblock öffnen"
+      },
+      "pause_verlaengern": {
+        "name": "Pause verlängern bei Takten"
+      },
+      "aussen_ersatz": {
+        "name": "Wetter als Ersatz"
+      },
+      "allein_starten": {
+        "name": "Bad allein startet Therme"
+      },
+      "kaminofen_zurueck": {
+        "name": "Nach Kaminofen zurück auf Auto"
+      }
+    },
+    "select": {
+      "modus": {
+        "name": "Modus"
+      }
+    },
+    "sensor": {
+      "status": {
+        "name": "Status",
+        "state": {
+          "regler_aus": "Regler aus",
+          "hand_an": "Hand: frei",
+          "hand_aus": "Hand: gesperrt",
+          "fehler": "Fehler",
+          "sommer": "Über Heizgrenze",
+          "bereit": "Bereit",
+          "bedarf_sammeln": "Bedarf sammeln",
+          "heizblock": "Heizblock läuft",
+          "pause": "Pause",
+          "gesperrt": "Gesperrt",
+          "kaminofen": "Kaminofen",
+          "urlaub": "Urlaub"
+        }
+      },
+      "grund": {
+        "name": "Grund"
+      },
+      "aussentemperatur": {
+        "name": "Außentemperatur"
+      },
+      "raeume_bedarf": {
+        "name": "Räume mit Bedarf"
+      },
+      "starts_heute": {
+        "name": "Brennerstarts heute"
+      },
+      "starts_gestern": {
+        "name": "Brennerstarts gestern"
+      },
+      "starts_stunde": {
+        "name": "Brennerstarts letzte Stunde"
+      },
+      "starts_im_block": {
+        "name": "Brennerstarts im Block"
+      },
+      "laufzeit_heute": {
+        "name": "Brennerlaufzeit heute"
+      },
+      "minuten_pro_start": {
+        "name": "Minuten pro Start"
+      },
+      "takt_bewertung": {
+        "name": "Takt-Bewertung",
+        "state": {
+          "gut": "Gut",
+          "mittel": "Mittel",
+          "schlecht": "Schlecht",
+          "unbekannt": "Unbekannt"
+        }
+      },
+      "pause_bis": {
+        "name": "Pause bis"
+      },
+      "block_ende": {
+        "name": "Block frühestens bis"
+      }
+    },
+    "binary_sensor": {
+      "heizblock": {
+        "name": "Heizblock"
+      },
+      "heizgrenze_frei": {
+        "name": "Unter Heizgrenze"
+      },
+      "aussenfuehler_ausgefallen": {
+        "name": "Außenfühler ausgefallen"
+      },
+      "takt_ziel_verfehlt": {
+        "name": "Takt-Ziel verfehlt"
+      }
+    },
+    "button": {
+      "jetzt_heizen": {
+        "name": "Jetzt heizen"
+      },
+      "block_beenden": {
+        "name": "Block beenden"
+      }
+    }
+  }
+}

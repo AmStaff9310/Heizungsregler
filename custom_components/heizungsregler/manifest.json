@@ -1,0 +1,12 @@
+{
+  "domain": "heizungsregler",
+  "name": "Heizungsregler",
+  "codeowners": [],
+  "config_flow": true,
+  "dependencies": [],
+  "integration_type": "service",
+  "iot_class": "calculated",
+  "requirements": [],
+  "single_config_entry": false,
+  "version": "1.0.0"
+}
