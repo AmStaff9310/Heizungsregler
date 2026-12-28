@@ -1,4 +1,4 @@
-"""Heizungsregler v1.0.0 – Einrichtung über die Oberfläche."""
+"""Heizungsregler v2026.12.2 – Einrichtung über die Oberfläche."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from .const import (
     CONF_AUSSEN_MITTEL,
     CONF_FLAMME,
     CONF_FREIGABE,
+    CONF_FROSTRAEUME,
     CONF_HAND,
     CONF_KESSELSTATUS,
     CONF_NICHT_ALLEIN,
@@ -62,6 +63,9 @@ def _schema(werte: dict[str, Any]) -> vol.Schema:
                 "climate", multiple=True
             ),
             vol.Optional(CONF_NICHT_ALLEIN, default=werte.get(CONF_NICHT_ALLEIN, [])): ent(
+                "climate", multiple=True
+            ),
+            vol.Optional(CONF_FROSTRAEUME, default=werte.get(CONF_FROSTRAEUME, [])): ent(
                 "climate", multiple=True
             ),
             opt(CONF_SICHERHEIT): ent("sensor"),

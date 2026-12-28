@@ -1,4 +1,4 @@
-"""Heizungsregler v1.0.0 – Blockbetrieb mit Takt-Wächter für eine Gastherme."""
+"""Heizungsregler v2026.12.2 – Blockbetrieb mit Takt-Wächter für eine Gastherme."""
 
 from __future__ import annotations
 

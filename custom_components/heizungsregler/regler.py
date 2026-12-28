@@ -1,4 +1,4 @@
-"""Heizungsregler v1.0.0 – die eigentliche Regelung.
+"""Heizungsregler v2026.12.2 – die eigentliche Regelung.
 
 Blockbetrieb mit Takt-Wächter:
   * Wärmebedarf der Räume sammeln, dann die Therme für einen Block freigeben.
@@ -38,6 +38,7 @@ from .const import (
     CONF_AUSSEN_MITTEL,
     CONF_FLAMME,
     CONF_FREIGABE,
+    CONF_FROSTRAEUME,
     CONF_HAND,
     CONF_KESSELSTATUS,
     CONF_NICHT_ALLEIN,
@@ -51,12 +52,14 @@ from .const import (
     ECO_HEIZGRENZE_MINUS,
     ECO_RAEUME_PLUS,
     EINSTELLUNGEN,
+    FROST_HYSTERESE,
     HAND_AN,
     KURZER_BRAND_S,
     HAND_AUS,
     KOMFORT_HEIZGRENZE_PLUS,
     KOMFORT_RAEUME,
     MODI,
+    MODI_FROSTSCHUTZ,
     MODI_GESPERRT,
     MODUS_AUTO,
     MODUS_AUS,
@@ -145,6 +148,9 @@ class Heizungsregler:
         self.bedarf_seit: dict[str, datetime] = {}
         self.heizgrenze_frei: bool = False
         self.sicherheit_aktiv: bool = False
+        self.frost_aktiv: bool = False
+        self.frost_kalt: list[str] = []
+        self._anheben_nur: set[str] | None = None
         self.tag: str = dt_util.now().date().isoformat()
         self.starts_heute: int = 0
         self.brenn_s_heute: float = 0.0
@@ -464,6 +470,7 @@ class Heizungsregler:
     def _raeume(self, jetzt: datetime) -> list[dict[str, Any]]:
         """Wärmebedarf je Raum."""
         nicht_allein = set(self.cfg.get(CONF_NICHT_ALLEIN, []))
+        frost = set(self.cfg.get(CONF_FROSTRAEUME) or self.cfg.get(CONF_RAEUME, []))
         ergebnis = []
         for eid in self.cfg.get(CONF_RAEUME, []):
             zustand = self._zustand(eid)
@@ -502,6 +509,12 @@ class Heizungsregler:
                     "seit": _iso(self.bedarf_seit.get(eid)),
                     "wohnraum": eid not in nicht_allein,
                     "angehoben": anhebung["boost"] if anhebung else None,
+                    "abweichung": (
+                        round(soll_eigen - ist, 1)
+                        if soll_eigen is not None and ist is not None
+                        else None
+                    ),
+                    "frostraum": eid in frost,
                 }
             )
         return ergebnis
@@ -595,6 +608,8 @@ class Heizungsregler:
         # neue Anhebungen für Räume mit Bedarf
         for raum in self.raeume_info:
             eid = raum["entity_id"]
+            if self._anheben_nur is not None and eid not in self._anheben_nur:
+                continue
             if (
                 not raum["bedarf"]
                 or eid in self.anhebungen
@@ -671,6 +686,15 @@ class Heizungsregler:
         else:
             self.sicherheit_aktiv = sicher_temp < w["sicherheit_temp"]
 
+        # Frostschutz (nur in Urlaub und Aus): ausgewählte Räume unter Frostgrenze
+        frost_grenze = w["frostschutz_temp"] + (FROST_HYSTERESE if self.frost_aktiv else 0.0)
+        kalt_raeume = [
+            r for r in self.raeume_info
+            if r["frostraum"] and r["ist"] is not None and r["ist"] < frost_grenze
+        ]
+        self.frost_aktiv = bool(kalt_raeume)
+        self.frost_kalt = [r["name"] for r in kalt_raeume]
+
         # Raumbedarf
         verzoegerung = timedelta(minutes=w["bedarf_verzoegerung"])
         lang = [
@@ -682,7 +706,15 @@ class Heizungsregler:
         allein = self.schalter["allein_starten"]
         kalt = self.aussen_temp is not None and self.aussen_temp < w["kaelteregel"]
         wohn_ok = wohn >= 1 or (allein and anzahl >= 1)
-        bedarf_ok = wohn_ok and (anzahl >= noetig or (kalt and wohn >= 1))
+        einzel_grenze = w["einzelraum_abweichung"]
+        einzel = [
+            r for r in lang
+            if einzel_grenze > 0
+            and r["abweichung"] is not None
+            and r["abweichung"] >= einzel_grenze
+            and (r["wohnraum"] or allein)
+        ]
+        bedarf_ok = wohn_ok and (anzahl >= noetig or (kalt and wohn >= 1) or bool(einzel))
         irgendein_bedarf = any(r["bedarf"] for r in self.raeume_info)
         namen = [r["name"] for r in self.raeume_info if r["bedarf"]]
 
@@ -727,10 +759,16 @@ class Heizungsregler:
             return
 
         gesperrt = self.modus in MODI_GESPERRT
-        start_gewuenscht = self.sicherheit_aktiv or (
+        frostmodus = self.modus in MODI_FROSTSCHUTZ
+        # Schutz: in Urlaub/Aus nur Frostschutz, sonst Sicherheitsfühler
+        schutz = self.frost_aktiv if frostmodus else self.sicherheit_aktiv
+        self._anheben_nur = (
+            {r["entity_id"] for r in kalt_raeume} if frostmodus else None
+        )
+        start_gewuenscht = schutz or (
             not gesperrt and self.heizgrenze_frei and bedarf_ok
         )
-        weiter_gewuenscht = self.sicherheit_aktiv or (
+        weiter_gewuenscht = schutz or (
             not gesperrt and self.heizgrenze_frei and irgendein_bedarf
         )
 
@@ -761,9 +799,9 @@ class Heizungsregler:
             )
             if self._manuell_ende:
                 self._block_ende(jetzt, False, "von Hand beendet")
-            elif gesperrt and not self.sicherheit_aktiv:
+            elif gesperrt and not schutz:
                 self._block_ende(jetzt, False, f"Modus {self.modus}")
-            elif getaktet and not self.sicherheit_aktiv:
+            elif getaktet and not schutz:
                 self._block_ende(
                     jetzt, True, f"Takt-Wächter: {self.starts_im_block} Brennerstarts im Block"
                 )
@@ -773,11 +811,17 @@ class Heizungsregler:
             if self._manuell_start:
                 self._block_start(jetzt, "Jetzt heizen (von Hand)")
             elif start_gewuenscht and (
-                pause_bis is None or jetzt >= pause_bis or self.sicherheit_aktiv
+                pause_bis is None or jetzt >= pause_bis or schutz
             ):
                 self._block_start(
                     jetzt,
-                    "Sicherheit" if self.sicherheit_aktiv else f"{anzahl} Räume mit Bedarf",
+                    ("Frostschutz" if frostmodus else "Sicherheit")
+                    if schutz
+                    else (
+                        f"{einzel[0]['name']} {einzel[0]['abweichung']} K unter Soll"
+                        if einzel and anzahl < noetig
+                        else f"{anzahl} Räume mit Bedarf"
+                    ),
                 )
         self._manuell_start = self._manuell_ende = False
 
@@ -797,9 +841,18 @@ class Heizungsregler:
         )
         if im_block:
             self.status = ST_BLOCK
-            if self.sicherheit_aktiv:
+            if frostmodus and self.frost_aktiv:
+                self.grund = (
+                    f"Frostschutz: {', '.join(self.frost_kalt)} unter "
+                    f"{_fmt(w['frostschutz_temp'])} °C"
+                )
+            elif self.sicherheit_aktiv:
                 self.grund = (
                     f"Sicherheit: {_fmt(sicher_temp)} °C liegt unter {_fmt(w['sicherheit_temp'])} °C"
+                )
+            elif einzel and len(namen) < noetig:
+                self.grund = (
+                    f"{einzel[0]['name']} ist {_fmt(einzel[0]['abweichung'])} K zu kalt · {aussen_txt}"
                 )
             elif namen:
                 self.grund = f"{len(namen)} Räume brauchen Wärme · {aussen_txt}"
@@ -815,7 +868,13 @@ class Heizungsregler:
                 bis = dt_util.as_local(self.kaminofen_bis).strftime("%H:%M")
                 self.grund = f"Kaminofen-Modus bis {bis} Uhr – Therme gesperrt"
             else:
-                self.grund = f"Modus {self.modus} – Therme gesperrt, Sicherheit bleibt aktiv"
+                frost_namen = [
+                    r["name"] for r in self.raeume_info if r["frostraum"]
+                ]
+                self.grund = (
+                    f"Modus {self.modus} – Therme aus, nur Frostschutz unter "
+                    f"{_fmt(w['frostschutz_temp'])} °C ({', '.join(frost_namen)})"
+                )
         elif not self.heizgrenze_frei:
             self.status = ST_SOMMER
             self.grund = f"Über der Heizgrenze: {aussen_txt}, Grenze {_fmt(heizgrenze)} °C"
@@ -915,6 +974,9 @@ class Heizungsregler:
             "aussentemperatur": self.grenz_temp,
             "aussen_quelle": self.grenz_quelle,
             "sicherheit_aktiv": self.sicherheit_aktiv,
+            "frostschutz_aktiv": self.frost_aktiv,
+            "frostschutz_kalt": self.frost_kalt,
+            "frostschutz_raeume": [r["name"] for r in self.raeume_info if r["frostraum"]],
             "kaminofen_bis": _iso(self.kaminofen_bis),
             "angehobene_raeume": [
                 (self._zustand(eid).attributes.get("friendly_name", eid) if self._zustand(eid) else eid)

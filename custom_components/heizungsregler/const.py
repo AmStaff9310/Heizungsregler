@@ -1,11 +1,11 @@
-"""Heizungsregler v1.0.0 – Konstanten."""
+"""Heizungsregler v2026.12.2 – Konstanten."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
 DOMAIN = "heizungsregler"
-VERSION = "1.0.0"
+VERSION = "2026.12.2"
 
 PLATFORMS = ["binary_sensor", "button", "number", "select", "sensor", "switch"]
 
@@ -23,6 +23,7 @@ CONF_SICHERHEIT = "sicherheit_sensor"
 CONF_RAEUME = "raeume"
 CONF_NICHT_ALLEIN = "nicht_allein"
 CONF_HAND = "hand_umschalter"
+CONF_FROSTRAEUME = "frostschutz_raeume"
 
 HAND_AN = "Hand On"
 HAND_AUS = "Hand Off"
@@ -36,6 +37,8 @@ MODUS_URLAUB = "Urlaub"
 MODUS_AUS = "Aus"
 MODI = [MODUS_AUTO, MODUS_ECO, MODUS_KOMFORT, MODUS_KAMINOFEN, MODUS_URLAUB, MODUS_AUS]
 MODI_GESPERRT = (MODUS_KAMINOFEN, MODUS_URLAUB, MODUS_AUS)
+MODI_FROSTSCHUTZ = (MODUS_URLAUB, MODUS_AUS)
+FROST_HYSTERESE = 2.0
 
 ECO_HEIZGRENZE_MINUS = 2.0
 ECO_RAEUME_PLUS = 1
@@ -96,7 +99,9 @@ EINSTELLUNGEN: tuple[Einstellung, ...] = (
     Einstellung("raeume_noetig", 1, 6, 1, 2, None, "mdi:home-group"),
     Einstellung("bedarf_verzoegerung", 0, 30, 1, 10, "min", "mdi:timer-sand"),
     Einstellung("kaelteregel", -10, 10, 0.5, 3.0, "°C", "mdi:snowflake-thermometer"),
+    Einstellung("einzelraum_abweichung", 0, 5, 0.5, 1.5, "K", "mdi:thermometer-alert"),
     Einstellung("sicherheit_temp", 12, 21, 0.5, 18.5, "°C", "mdi:shield-home"),
+    Einstellung("frostschutz_temp", 3, 12, 0.5, 5.0, "°C", "mdi:snowflake-alert"),
     Einstellung("mindestlaufzeit", 5, 90, 1, 20, "min", "mdi:timer-play-outline"),
     Einstellung("mindestpause", 5, 120, 1, 15, "min", "mdi:timer-pause-outline"),
     Einstellung("max_starts_block", 1, 10, 1, 3, None, "mdi:counter"),

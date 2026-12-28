@@ -9,6 +9,7 @@
           "flamme": "Flamme (Brenner an)",
           "raeume": "Thermostate der Räume",
           "nicht_allein": "Räume, die allein nicht starten dürfen (z. B. Bad)",
+          "frostschutz_raeume": "Frostschutz-Räume für Urlaub und Aus (z. B. Bad, Küche)",
           "sicherheit_sensor": "Sicherheitsfühler (z. B. Treppenhaus oben)",
           "aussen_sensor": "Außenfühler",
           "aussen_mittel": "Außentemperatur-Mittel (z. B. 12 h)",
@@ -38,6 +39,7 @@
           "flamme": "Flamme (Brenner an)",
           "raeume": "Thermostate der Räume",
           "nicht_allein": "Räume, die allein nicht starten dürfen (z. B. Bad)",
+          "frostschutz_raeume": "Frostschutz-Räume für Urlaub und Aus (z. B. Bad, Küche)",
           "sicherheit_sensor": "Sicherheitsfühler (z. B. Treppenhaus oben)",
           "aussen_sensor": "Außenfühler",
           "aussen_mittel": "Außentemperatur-Mittel (z. B. 12 h)",
@@ -100,6 +102,12 @@
       },
       "kaminofen_dauer": {
         "name": "Kaminofen-Dauer"
+      },
+      "einzelraum_abweichung": {
+        "name": "Ein Raum reicht ab Abweichung"
+      },
+      "frostschutz_temp": {
+        "name": "Frostschutz unter"
       }
     },
     "switch": {

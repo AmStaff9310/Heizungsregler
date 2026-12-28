@@ -1,5 +1,7 @@
 # Heizungsregler
 
+Version 2026.12.2
+
 Eigene Home-Assistant-Integration für eine Gastherme mit Sperrkontakt (z. B. Remeha):
 **Blockbetrieb mit Takt-Wächter** – die Therme läuft in langen Blöcken statt kurz zu takten.
 
@@ -7,6 +9,7 @@ Eigene Home-Assistant-Integration für eine Gastherme mit Sperrkontakt (z. B. Re
 
 - **Bedarf sammeln:** Die Therme wird erst freigegeben, wenn genug Räume Wärme brauchen
   (Thermostate melden `hvac_action: heating`) und es draußen kälter als die Heizgrenze ist.
+  Ein einzelner Raum reicht, wenn er deutlich unter seinem Sollwert liegt (einstellbar, Standard 1,5 K).
 - **Heizblock:** Mindestlaufzeit, danach Ende, sobald kein Raum mehr Wärme braucht.
 - **Takt-Wächter:** Startet der Brenner im Block zu oft kurz neu, wird der Block beendet und die
   nächste Pause verlängert – das Haus dient als Speicher.
@@ -17,6 +20,8 @@ Eigene Home-Assistant-Integration für eine Gastherme mit Sperrkontakt (z. B. Re
 - **Sicherheit:** Fällt ein Fühler (z. B. Treppenhaus oben) unter einen Wert, heizt die Therme
   in jedem Modus.
 - **Modi:** Auto, Eco, Komfort, Kaminofen (sperrt für eine einstellbare Zeit), Urlaub, Aus.
+- **Frostschutz:** In Urlaub und Aus läuft die Therme nur, wenn einer der Frostschutz-Räume
+  (z. B. Bad, Küche) unter die Frostgrenze fällt (Standard 5 °C).
 - **Kennzahlen:** Brennerstarts heute/gestern/letzte Stunde, Laufzeit, Minuten pro Start,
   Verlauf der letzten 14 Tage, Takt-Bewertung.
 

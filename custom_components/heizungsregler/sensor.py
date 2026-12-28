@@ -1,4 +1,4 @@
-"""Heizungsregler v1.0.0 – Sensoren."""
+"""Heizungsregler v2026.12.2 – Sensoren."""
 
 from __future__ import annotations
 

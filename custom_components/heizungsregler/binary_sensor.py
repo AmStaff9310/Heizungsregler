@@ -1,4 +1,4 @@
-"""Heizungsregler v1.0.0 – Binärsensoren."""
+"""Heizungsregler v2026.12.2 – Binärsensoren."""
 
 from __future__ import annotations
 

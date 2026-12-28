@@ -1,4 +1,4 @@
-"""Heizungsregler v1.0.0 – gemeinsame Basis der Entitäten."""
+"""Heizungsregler v2026.12.2 – gemeinsame Basis der Entitäten."""
 
 from __future__ import annotations
 

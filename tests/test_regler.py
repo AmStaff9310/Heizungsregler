@@ -32,6 +32,7 @@ DATEN = {
     "flamme": FLAMME,
     "raeume": [BAD, WOHN, KUECHE],
     "nicht_allein": [BAD],
+    "frostschutz_raeume": [BAD, KUECHE],
     "sicherheit_sensor": SICHER,
     "aussen_sensor": AUSSEN,
     "aussen_mittel": MITTEL,
@@ -216,20 +217,76 @@ async def test_aussen_ersatz_und_heizgrenze(hass: HomeAssistant, anlage, freezer
 
 async def test_sicherheit_und_modus(hass: HomeAssistant, anlage, freezer) -> None:
     await einrichten(hass)
+    # Auto: Sicherheit Treppenhaus greift
+    hass.states.async_set(SICHER, "18.0")
+    await weiter(hass, freezer, 1)
+    assert zustand(hass, FREIGABE) == "on"
+    hass.states.async_set(SICHER, "19.5")
+    await weiter(hass, freezer, 21)
+    assert zustand(hass, FREIGABE) == "off"
+    # Aus: Treppenhaus kalt reicht NICHT, Räume mit Bedarf auch nicht
     await hass.services.async_call(
         "select", "select_option",
         {"entity_id": "select.heizungsregler_modus", "option": "Aus"}, blocking=True,
     )
     raum(hass, WOHN, 20.0, 21.0, "heating")
     raum(hass, KUECHE, 20.0, 21.0, "heating")
-    await weiter(hass, freezer, 11)
+    hass.states.async_set(SICHER, "16.0")
+    await weiter(hass, freezer, 30)
     assert zustand(hass, FREIGABE) == "off"
-    assert zustand(hass, "sensor.heizungsregler_status") == "gesperrt"
-    hass.states.async_set(SICHER, "18.0")
+    st = hass.states.get("sensor.heizungsregler_status")
+    assert st.state == "gesperrt"
+    assert "Frostschutz" in st.attributes["grund"]
+
+
+async def test_frostschutz_urlaub(hass: HomeAssistant, anlage, freezer) -> None:
+    await einrichten(hass)
+    await hass.services.async_call(
+        "select", "select_option",
+        {"entity_id": "select.heizungsregler_modus", "option": "Urlaub"}, blocking=True,
+    )
+    raum(hass, WOHN, 4.0, 21.0, "heating")  # kein Frostraum
+    raum(hass, KUECHE, 8.0, 7.0, "idle")
+    raum(hass, BAD, 8.0, 7.0, "idle")
+    await weiter(hass, freezer, 30)
+    assert zustand(hass, FREIGABE) == "off"
+    assert zustand(hass, "sensor.heizungsregler_status") == "urlaub"
+    # Bad unter 5 °C → Frostschutz-Block
+    raum(hass, BAD, 4.6, 7.0, "heating")
     await weiter(hass, freezer, 1)
     assert zustand(hass, FREIGABE) == "on"
-    hass.states.async_set(SICHER, "19.0")
+    st = hass.states.get("sensor.heizungsregler_status")
+    assert "Frostschutz" in st.attributes["grund"]
+    # Wohnzimmer (kein Frostraum) wird nicht angehoben
+    assert hass.states.get(WOHN).attributes["temperature"] == 21.0
+    # Bad 6 °C: noch in der Hysterese (5 + 2) → weiter
+    raum(hass, BAD, 6.0, 7.0, "heating")
+    await weiter(hass, freezer, 2)
+    assert zustand(hass, FREIGABE) == "on"
+    # Bad 7,2 °C → Block endet
+    raum(hass, BAD, 7.2, 7.0, "idle")
     await weiter(hass, freezer, 1)
+    assert zustand(hass, FREIGABE) == "off"
+
+
+async def test_ein_raum_deutlich_zu_kalt(hass: HomeAssistant, anlage, freezer) -> None:
+    await einrichten(hass)
+    # nur ein Raum, 0,5 K unter Soll → wartet
+    raum(hass, KUECHE, 20.5, 21.0, "heating")
+    await weiter(hass, freezer, 15)
+    assert zustand(hass, FREIGABE) == "off"
+    assert zustand(hass, "sensor.heizungsregler_status") == "bedarf_sammeln"
+    # 2 K unter Soll → startet allein
+    raum(hass, KUECHE, 19.0, 21.0, "heating")
+    await weiter(hass, freezer, 1)
+    assert zustand(hass, FREIGABE) == "on"
+    assert "zu kalt" in hass.states.get("sensor.heizungsregler_status").attributes["grund"]
+
+
+async def test_bad_allein_auch_kalt_nicht(hass: HomeAssistant, anlage, freezer) -> None:
+    await einrichten(hass)
+    raum(hass, BAD, 19.0, 22.0, "heating")
+    await weiter(hass, freezer, 15)
     assert zustand(hass, FREIGABE) == "off"
 
 

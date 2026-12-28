@@ -1,4 +1,4 @@
-"""Heizungsregler v1.0.0 – Knöpfe."""
+"""Heizungsregler v2026.12.2 – Knöpfe."""
 
 from __future__ import annotations
 
