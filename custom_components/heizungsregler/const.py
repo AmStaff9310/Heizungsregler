@@ -1,11 +1,11 @@
-"""Heizungsregler v2026.12.2 – Konstanten."""
+"""Heizungsregler v2026.12.3 – Konstanten."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
 DOMAIN = "heizungsregler"
-VERSION = "2026.12.2"
+VERSION = "2026.12.3"
 
 PLATFORMS = ["binary_sensor", "button", "number", "select", "sensor", "switch"]
 
@@ -107,8 +107,6 @@ EINSTELLUNGEN: tuple[Einstellung, ...] = (
     Einstellung("max_starts_block", 1, 10, 1, 3, None, "mdi:counter"),
     Einstellung("pause_plus", 0, 30, 1, 10, "min", "mdi:timer-plus-outline"),
     Einstellung("pause_max", 15, 240, 5, 60, "min", "mdi:timer-lock-outline"),
-    Einstellung("ventil_anhebung", 0.5, 8, 0.5, 3.0, "K", "mdi:valve-open"),
-    Einstellung("ventil_max", 20, 28, 0.5, 24.0, "°C", "mdi:thermometer-high"),
     Einstellung("ziel_starts_tag", 10, 300, 5, 60, None, "mdi:target"),
     Einstellung("kaminofen_dauer", 0.5, 12, 0.5, 4.0, "h", "mdi:fireplace"),
 )
@@ -117,20 +115,25 @@ EINSTELLUNG_NACH_KEY = {e.key: e for e in EINSTELLUNGEN}
 # --- Schalter (Switch-Entitäten) ---------------------------------------------
 SCHALTER: dict[str, tuple[bool, str]] = {
     "regler_aktiv": (True, "mdi:robot"),
-    "ventile_oeffnen": (True, "mdi:valve-open"),
     "pause_verlaengern": (True, "mdi:timer-plus"),
     "aussen_ersatz": (True, "mdi:weather-partly-cloudy"),
     "allein_starten": (False, "mdi:shower-head"),
     "kaminofen_zurueck": (True, "mdi:backup-restore"),
+    "fremd_zuruecknehmen": (True, "mdi:shield-lock"),
 }
+
+# Entitäten früherer Versionen, die es nicht mehr gibt (werden beim Start entfernt)
+ENTFALLENE_KEYS = ("ventile_oeffnen", "ventil_anhebung", "ventil_max")
 
 # --- Laufzeit ----------------------------------------------------------------
 TAKT_INTERVALL_S = 30
 BEFEHL_SPERRZEIT_S = 20
-ANHEBUNG_KARENZ_S = 180
 KURZER_BRAND_S = 600
 STARTPHASE_S = 180
 VERLAUF_TAGE = 14
+FREMD_MELDUNG_H = 24
+ISSUE_DOPPEL = "doppelsteuerung"
+NOTIFY_FREMD = "heizungsregler_fremdschaltung"
 SPEICHER_VERSION = 1
 
 

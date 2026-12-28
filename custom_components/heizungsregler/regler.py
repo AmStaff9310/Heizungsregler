@@ -1,4 +1,4 @@
-"""Heizungsregler v2026.12.2 – die eigentliche Regelung.
+"""Heizungsregler v2026.12.3 – die eigentliche Regelung.
 
 Blockbetrieb mit Takt-Wächter:
   * Wärmebedarf der Räume sammeln, dann die Therme für einen Block freigeben.
@@ -6,9 +6,16 @@ Blockbetrieb mit Takt-Wächter:
     mehr Wärme braucht.
   * Startet der Brenner im Block zu oft neu (Takten), wird der Block beendet
     und die folgende Pause verlängert – das Haus dient als Speicher.
-  * Im Block werden die Ventile der Räume mit Bedarf durch Anheben des
-    Sollwerts geöffnet, damit die Therme ihre Wärme loswird. Danach wird der
-    ursprüngliche Sollwert zurückgestellt.
+
+Klare Aufgabenteilung, keine Doppelsteuerung:
+  * Die Therme regelt die Vorlauftemperatur selbst (Heizkurve mit ihrem
+    Außenfühler), die Thermostate regeln die Räume. Der Regler fasst weder
+    Vorlauf noch Raum-Sollwerte an – er schaltet nur die Freigabe.
+  * Die Freigabe schaltet nur der Regler. Schaltet sie jemand anderes
+    (Automation, Skript, Add-on, das Gerät selbst), wird das erkannt, gemeldet
+    und zurückgenommen. Eine Person am Dashboard darf von Hand eingreifen.
+  * Automationen und Skripte, die die Freigabe ebenfalls schalten, werden als
+    Doppelsteuerung gemeldet (Reparatur-Hinweis und Binärsensor).
 """
 
 from __future__ import annotations
@@ -18,9 +25,20 @@ from datetime import datetime, timedelta
 import logging
 from typing import Any
 
+from homeassistant.components import persistent_notification
+from homeassistant.components.automation import automations_with_entity
+from homeassistant.components.script import scripts_with_entity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
-from homeassistant.core import Event, EventStateChangedData, HomeAssistant, State, callback
+from homeassistant.core import (
+    Context,
+    Event,
+    EventStateChangedData,
+    HomeAssistant,
+    State,
+    callback,
+)
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.debounce import Debouncer
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import (
@@ -32,7 +50,6 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .const import (
-    ANHEBUNG_KARENZ_S,
     BEFEHL_SPERRZEIT_S,
     CONF_AUSSEN,
     CONF_AUSSEN_MITTEL,
@@ -52,8 +69,11 @@ from .const import (
     ECO_HEIZGRENZE_MINUS,
     ECO_RAEUME_PLUS,
     EINSTELLUNGEN,
+    FREMD_MELDUNG_H,
     FROST_HYSTERESE,
     HAND_AN,
+    ISSUE_DOPPEL,
+    NOTIFY_FREMD,
     KURZER_BRAND_S,
     HAND_AUS,
     KOMFORT_HEIZGRENZE_PLUS,
@@ -92,6 +112,15 @@ from .const import (
 _LOGGER = logging.getLogger(__name__)
 
 _UNGUELTIG = (STATE_UNAVAILABLE, STATE_UNKNOWN, None, "")
+
+# Herkunft einer Schaltung der Freigabe
+ART_EIGEN = "eigen"          # vom Regler selbst
+ART_NEUTRAL = "neutral"      # nicht beobachtet (z. B. Zustand nach dem Start)
+ART_OFFEN = "offen"          # Herkunft wird gerade geprüft
+ART_PERSON = "person"        # Person am Dashboard → wird übernommen
+ART_UEBERNEHMEN = "uebernehmen"  # fremd, Rücknahme abgeschaltet → wird übernommen
+ART_FREMD = "fremd"          # fremd → wird zurückgenommen
+ART_WIEDER_DA = "wieder_da"  # Gerät war nicht erreichbar → Regler stellt seinen Zustand her
 
 
 def _zahl(wert: Any) -> float | None:
@@ -151,7 +180,6 @@ class Heizungsregler:
         self.sicherheit_aktiv: bool = False
         self.frost_aktiv: bool = False
         self.frost_kalt: list[str] = []
-        self._anheben_nur: set[str] | None = None
         self.tag: str = dt_util.now().date().isoformat()
         self.starts_heute: int = 0
         self.brenn_s_heute: float = 0.0
@@ -161,13 +189,22 @@ class Heizungsregler:
         self.start_zeiten: deque[datetime] = deque()
         self.letzter_block: dict[str, Any] | None = None
         self.letzte_brenndauer_s: float | None = None
-        self.fertig_im_block: set[str] = set()
+        # Fremdschaltungen der Freigabe und Doppelsteuerung
+        self.fremdschaltung: dict[str, Any] | None = None
+        self.fremd_quittiert: bool = True
+        self.doppel_automationen: list[str] = []
+        self.doppel_skripte: list[str] = []
 
         # Nur im Speicher
         self._gestartet_um: datetime | None = None
         self._letzter_befehl: datetime | None = None
+        self._letzter_befehl_an: bool | None = None
         self._manuell_start = False
         self._manuell_ende = False
+        self._eigene_kontexte: deque[str] = deque(maxlen=30)
+        # Herkunft beobachteter Schaltungen: Kontext-ID → offen/person/fremd/uebernehmen
+        self._kontext_art: dict[str, str] = {}
+        self._issue_liste: tuple[str, ...] = ()
 
         # Ergebnis der letzten Auswertung (für die Entitäten)
         self.status: str = ST_BEREIT
@@ -195,7 +232,6 @@ class Heizungsregler:
             function=self._async_auswerten,
         )
         beobachtet = [
-            self.cfg.get(CONF_FREIGABE),
             self.cfg.get(CONF_AUSSEN),
             self.cfg.get(CONF_AUSSEN_MITTEL),
             self.cfg.get(CONF_WETTER),
@@ -209,6 +245,11 @@ class Heizungsregler:
         beobachtet = [e for e in beobachtet if e]
         self._abmelden.append(
             async_track_state_change_event(self.hass, beobachtet, self._bei_aenderung)
+        )
+        self._abmelden.append(
+            async_track_state_change_event(
+                self.hass, [self.cfg[CONF_FREIGABE]], self._bei_freigabe
+            )
         )
         if self.cfg.get(CONF_FLAMME):
             self._abmelden.append(
@@ -262,6 +303,8 @@ class Heizungsregler:
         self.letzte_flamme_aus = _von_iso(daten.get("letzte_flamme_aus"))
         self.verlauf = list(daten.get("verlauf", []))[-VERLAUF_TAGE:]
         self.letzter_block = daten.get("letzter_block")
+        self.fremdschaltung = daten.get("fremdschaltung")
+        self.fremd_quittiert = bool(daten.get("fremd_quittiert", True))
         jetzt = dt_util.utcnow()
         for text in daten.get("start_zeiten", []):
             zeit = _von_iso(text)
@@ -289,6 +332,8 @@ class Heizungsregler:
             "letzte_flamme_aus": _iso(self.letzte_flamme_aus),
             "verlauf": self.verlauf,
             "letzter_block": self.letzter_block,
+            "fremdschaltung": self.fremdschaltung,
+            "fremd_quittiert": self.fremd_quittiert,
             "start_zeiten": [_iso(z) for z in self.start_zeiten],
             "bedarf_seit": {k: _iso(v) for k, v in self.bedarf_seit.items()},
         }
@@ -339,6 +384,14 @@ class Heizungsregler:
         self.anstossen(sofort=True)
 
     @callback
+    def fremd_quittieren(self) -> None:
+        """Gemeldete Fremdschaltung als gesehen markieren."""
+        self.fremd_quittiert = True
+        persistent_notification.async_dismiss(self.hass, NOTIFY_FREMD)
+        self._speichern()
+        self._melden()
+
+    @callback
     def anstossen(self, sofort: bool = False) -> None:
         """Auswertung (entprellt) anstoßen."""
         if not self._gestartet or self._debouncer is None:
@@ -352,6 +405,182 @@ class Heizungsregler:
     @callback
     def _bei_aenderung(self, event: Event[EventStateChangedData]) -> None:
         self.anstossen()
+
+    @callback
+    def _bei_freigabe(self, event: Event[EventStateChangedData]) -> None:
+        """Wer hat die Freigabe geschaltet – der Regler, eine Person oder Fremde?"""
+        alt: State | None = event.data["old_state"]
+        neu: State | None = event.data["new_state"]
+        if neu is not None and alt is not None and alt.state in _UNGUELTIG:
+            # Gerät meldet sich zurück – niemand hat geschaltet, der Regler gibt vor
+            self._art_merken(neu.context.id, ART_WIEDER_DA)
+        if (
+            alt is None
+            or neu is None
+            or alt.state in _UNGUELTIG
+            or neu.state in _UNGUELTIG
+            or alt.state == neu.state
+        ):
+            self.anstossen()
+            return
+        ctx = neu.context
+        eigener_kontext = ctx.id in self._eigene_kontexte or (
+            ctx.parent_id is not None and ctx.parent_id in self._eigene_kontexte
+        )
+        # Meldet das Gerät erst spät zurück, trägt der Zustand einen neuen
+        # Kontext – passt er zum eigenen Befehl der letzten Sekunden, ist er unserer.
+        eigene_rueckmeldung = (
+            self._letzter_befehl is not None
+            and (dt_util.utcnow() - self._letzter_befehl).total_seconds() < BEFEHL_SPERRZEIT_S
+            and self._letzter_befehl_an == (neu.state == STATE_ON)
+            and ctx.user_id is None
+            and ctx.parent_id is None
+        )
+        if eigener_kontext or eigene_rueckmeldung:
+            self._eigene_kontexte.append(ctx.id)
+            self.anstossen()
+            return
+        self._art_merken(ctx.id, ART_OFFEN)
+        self.hass.async_create_task(self._fremd_pruefen(neu.state == STATE_ON, ctx))
+
+    def _art_merken(self, kontext_id: str, art: str) -> None:
+        self._kontext_art[kontext_id] = art
+        while len(self._kontext_art) > 30:
+            del self._kontext_art[next(iter(self._kontext_art))]
+
+    async def _quelle(self, ctx: Context) -> tuple[str, bool]:
+        """Quelle einer Schaltung bestimmen: (Beschreibung, ist eine Person)."""
+        for zustand in self.hass.states.async_all(["automation", "script"]):
+            if zustand.context.id in (ctx.id, ctx.parent_id):
+                art = "Automation" if zustand.domain == "automation" else "Skript"
+                name = zustand.attributes.get("friendly_name", zustand.entity_id)
+                return f"{art} „{name}“", False
+        if ctx.user_id:
+            user = await self.hass.auth.async_get_user(ctx.user_id)
+            if user is not None and not user.system_generated:
+                return f"{user.name} (von Hand)", True
+            name = user.name if user is not None else "unbekannter Dienst"
+            return f"{name} (Add-on oder Dienst, z. B. Node-RED)", False
+        if ctx.parent_id:
+            return "Automation oder Skript", False
+        return "das Gerät selbst (Taster, Hersteller-App, eigener Zeitplan)", False
+
+    async def _fremd_pruefen(self, an: bool, ctx: Context) -> None:
+        art = ART_FREMD
+        try:
+            quelle, person = await self._quelle(ctx)
+            if person:
+                art = ART_PERSON  # Person am Dashboard: wird übernommen
+            elif not self.schalter["fremd_zuruecknehmen"] or not self.schalter["regler_aktiv"]:
+                art = ART_UEBERNEHMEN
+                self._fremd_merken(an, quelle, zurueck=False)
+            else:
+                # zurück auf den Zustand, den Regler bzw. Handbetrieb vorgeben
+                self._fremd_merken(an, quelle, zurueck=True)
+        finally:
+            if ctx.id in self._kontext_art:
+                self._kontext_art[ctx.id] = art
+            self.anstossen(sofort=True)
+
+    def _schalter_art(self, zustand: State) -> str:
+        """Herkunft des aktuellen Schalterzustands."""
+        ctx = zustand.context
+        if ctx.id in self._eigene_kontexte or (
+            ctx.parent_id is not None and ctx.parent_id in self._eigene_kontexte
+        ):
+            return ART_EIGEN
+        alter_s = (dt_util.utcnow() - zustand.last_changed).total_seconds()
+        if ctx.id in self._kontext_art:
+            art = self._kontext_art[ctx.id]
+            # eine Prüfung, die nicht fertig wird, darf die Regelung nicht aufhalten
+            return ART_NEUTRAL if art == ART_OFFEN and alter_s > 60 else art
+        if (
+            self._letzter_befehl is not None
+            and abs((zustand.last_changed - self._letzter_befehl).total_seconds()) < BEFEHL_SPERRZEIT_S
+            and self._letzter_befehl_an == (zustand.state == STATE_ON)
+            and ctx.user_id is None
+            and ctx.parent_id is None
+        ):
+            return ART_EIGEN  # späte Rückmeldung des Geräts auf unseren Befehl
+        if (
+            self._gestartet_um is not None
+            and zustand.last_changed > self._gestartet_um
+            and alter_s <= 60
+        ):
+            # gerade geschaltet, die Herkunft ist noch nicht geprüft
+            return ART_OFFEN
+        return ART_NEUTRAL
+
+    def _fremd_merken(self, an: bool, quelle: str, zurueck: bool) -> None:
+        jetzt = dt_util.utcnow()
+        self.fremdschaltung = {
+            "zeit": _iso(jetzt),
+            "von": quelle,
+            "aktion": "eingeschaltet" if an else "ausgeschaltet",
+            "zurueckgenommen": zurueck,
+        }
+        self.fremd_quittiert = False
+        uhr = dt_util.as_local(jetzt).strftime("%H:%M")
+        text = (
+            f"Die Freigabe der Therme wurde um {uhr} Uhr von {quelle} "
+            f"{'eingeschaltet' if an else 'ausgeschaltet'}."
+        )
+        text += (
+            " Der Heizungsregler hat das zurückgenommen – die Freigabe schaltet nur er."
+            if zurueck
+            else " Der Heizungsregler hat die Schaltung übernommen."
+        )
+        _LOGGER.warning("Fremdschaltung der Freigabe: %s", text)
+        persistent_notification.async_create(
+            self.hass, text, title="Heizungsregler: Fremdschaltung", notification_id=NOTIFY_FREMD
+        )
+        self._speichern()
+
+    @property
+    def fremd_aktiv(self) -> bool:
+        """Eine nicht quittierte Fremdschaltung der letzten 24 Stunden."""
+        if self.fremd_quittiert or not self.fremdschaltung:
+            return False
+        zeit = _von_iso(self.fremdschaltung.get("zeit"))
+        return zeit is not None and dt_util.utcnow() - zeit < timedelta(hours=FREMD_MELDUNG_H)
+
+    @property
+    def doppelsteuerung(self) -> bool:
+        return bool(self.doppel_automationen or self.doppel_skripte or self.fremd_aktiv)
+
+    def _doppel_pruefen(self) -> None:
+        """Automationen und Skripte suchen, die die Freigabe ebenfalls schalten."""
+        eid = self.cfg[CONF_FREIGABE]
+
+        def name(e: str) -> str:
+            zustand = self._zustand(e)
+            return zustand.attributes.get("friendly_name", e) if zustand else e
+
+        autos = sorted(
+            name(e) for e in automations_with_entity(self.hass, eid)
+            if self.hass.states.is_state(e, STATE_ON)
+        )
+        skripte = sorted(name(e) for e in scripts_with_entity(self.hass, eid))
+        self.doppel_automationen, self.doppel_skripte = autos, skripte
+        liste = tuple([f"Automation „{n}“" for n in autos] + [f"Skript „{n}“" for n in skripte])
+        if liste == self._issue_liste:
+            return
+        self._issue_liste = liste
+        if liste:
+            ir.async_create_issue(
+                self.hass,
+                DOMAIN,
+                ISSUE_DOPPEL,
+                is_fixable=False,
+                severity=ir.IssueSeverity.WARNING,
+                translation_key=ISSUE_DOPPEL,
+                translation_placeholders={
+                    "schalter": eid,
+                    "liste": ", ".join(liste),
+                },
+            )
+        else:
+            ir.async_delete_issue(self.hass, DOMAIN, ISSUE_DOPPEL)
 
     @callback
     def _bei_takt(self, _jetzt: datetime) -> None:
@@ -515,7 +744,6 @@ class Heizungsregler:
                     "bedarf": bedarf,
                     "seit": _iso(self.bedarf_seit.get(eid)),
                     "wohnraum": eid not in nicht_allein,
-                    "angehoben": anhebung["boost"] if anhebung else None,
                     "abweichung": (
                         round(soll_eigen - ist, 1)
                         if soll_eigen is not None and ist is not None
@@ -535,11 +763,15 @@ class Heizungsregler:
         if (zustand.state == STATE_ON) == an:
             return
         self._letzter_befehl = dt_util.utcnow()
+        self._letzter_befehl_an = an
+        ctx = Context()
+        self._eigene_kontexte.append(ctx.id)
         await self.hass.services.async_call(
             eid.split(".")[0],
             "turn_on" if an else "turn_off",
             {"entity_id": eid},
             blocking=False,
+            context=ctx,
         )
 
     async def _setze_soll(self, eid: str, temperatur: float) -> None:
@@ -554,7 +786,6 @@ class Heizungsregler:
         self.phase = PHASE_BLOCK
         self.block_start = jetzt
         self.starts_im_block = 0
-        self.fertig_im_block = set()
         _LOGGER.info("Heizblock startet: %s", grund)
 
     def _block_ende(self, jetzt: datetime, getaktet: bool, grund: str) -> None:
@@ -579,60 +810,26 @@ class Heizungsregler:
         self.block_start = None
         _LOGGER.info("Heizblock endet: %s", grund)
 
-    async def _anhebungen_pflegen(self, im_block: bool, jetzt: datetime) -> None:
-        """Ventile im Block öffnen, sonst Sollwerte zurückstellen."""
-        anheben = im_block and self.schalter["ventile_oeffnen"]
-        # bestehende Einträge prüfen
+    async def _alte_anhebungen_zuruecknehmen(self) -> None:
+        """Sollwert-Anhebungen aus Version 2026.12.2 und älter zurückstellen.
+
+        Der Regler fasst Raum-Sollwerte nicht mehr an. Steht ein Thermostat noch
+        auf dem angehobenen Wert, bekommt er seinen alten Sollwert zurück; wurde
+        der Sollwert inzwischen geändert, bleibt er, wie er ist.
+        """
+        if not self.anhebungen:
+            return
         for eid in list(self.anhebungen):
             eintrag = self.anhebungen[eid]
             zustand = self._zustand(eid)
-            if zustand is None or zustand.state in _UNGUELTIG:
-                continue
+            if zustand is None or zustand.state in _UNGUELTIG or zustand.state == "off":
+                continue  # später noch einmal versuchen
             soll = _zahl(zustand.attributes.get("temperature"))
-            ist = _zahl(zustand.attributes.get("current_temperature"))
-            befohlen = _von_iso(eintrag.get("zeit"))
-            in_karenz = befohlen is not None and (jetzt - befohlen).total_seconds() < ANHEBUNG_KARENZ_S
-            if zustand.state == "off":
-                continue  # Fenster offen o. Ä. – Eintrag merken, später zurückstellen
             if soll is None:
                 continue
-            hat_anhebung = abs(soll - eintrag["boost"]) < 0.05
-            if not hat_anhebung:
-                if in_karenz:
-                    continue  # Thermostat hat den neuen Wert noch nicht gemeldet
-                # Sollwert wurde von außen geändert (Zeitplan, Hand) → nicht anfassen
-                del self.anhebungen[eid]
-                continue
-            fertig = ist is not None and ist >= eintrag["orig"]
-            if not anheben or fertig:
+            if abs(soll - eintrag["boost"]) < 0.05:
                 await self._setze_soll(eid, eintrag["orig"])
-                del self.anhebungen[eid]
-                if fertig:
-                    self.fertig_im_block.add(eid)
-        if not anheben:
-            self._speichern()
-            return
-        # neue Anhebungen für Räume mit Bedarf
-        for raum in self.raeume_info:
-            eid = raum["entity_id"]
-            if self._anheben_nur is not None and eid not in self._anheben_nur:
-                continue
-            if (
-                not raum["bedarf"]
-                or eid in self.anhebungen
-                or eid in self.fertig_im_block
-                or raum["modus"] != "heat"
-            ):
-                continue
-            zustand = self._zustand(eid)
-            soll = _zahl(zustand.attributes.get("temperature")) if zustand else None
-            if soll is None or soll < 10:
-                continue
-            ziel = min(soll + self.werte["ventil_anhebung"], self.werte["ventil_max"])
-            if ziel <= soll + 0.05:
-                continue
-            self.anhebungen[eid] = {"orig": soll, "boost": round(ziel, 1), "zeit": _iso(jetzt)}
-            await self._setze_soll(eid, ziel)
+            del self.anhebungen[eid]
         self._speichern()
 
     # ---------------------------------------------------------- Auswertung
@@ -652,6 +849,8 @@ class Heizungsregler:
         self._flamme_abgleichen(jetzt)
         self._aussen()
         self.raeume_info = self._raeume(jetzt)
+        self._doppel_pruefen()
+        await self._alte_anhebungen_zuruecknehmen()
         w = self.werte
 
         # Modus: Kaminofen läuft ab
@@ -729,6 +928,7 @@ class Heizungsregler:
         frei_zustand = self._zustand(self.cfg[CONF_FREIGABE])
         schalter_an = frei_zustand is not None and frei_zustand.state == STATE_ON
         schalter_ok = frei_zustand is not None and frei_zustand.state not in _UNGUELTIG
+        art = self._schalter_art(frei_zustand) if frei_zustand is not None else ART_NEUTRAL
         befehl_frisch = (
             self._letzter_befehl is not None
             and (jetzt - self._letzter_befehl).total_seconds() < BEFEHL_SPERRZEIT_S
@@ -740,7 +940,6 @@ class Heizungsregler:
             self.grund = "Regler ausgeschaltet – die Therme wird nicht geschaltet"
             self.phase = PHASE_RUHE
             self._manuell_start = self._manuell_ende = False
-            await self._anhebungen_pflegen(False, jetzt)
             self._zeiten(jetzt)
             self._speichern()
             return
@@ -759,8 +958,8 @@ class Heizungsregler:
             self.grund = "Handbetrieb: Therme dauerhaft " + ("frei" if an else "gesperrt")
             self.phase = PHASE_RUHE
             self._manuell_start = self._manuell_ende = False
-            await self._schalte(an)
-            await self._anhebungen_pflegen(False, jetzt)
+            if art != ART_OFFEN:
+                await self._schalte(an)
             self._zeiten(jetzt)
             self._speichern()
             return
@@ -769,9 +968,6 @@ class Heizungsregler:
         frostmodus = self.modus in MODI_FROSTSCHUTZ
         # Schutz: in Urlaub/Aus nur Frostschutz, sonst Sicherheitsfühler
         schutz = self.frost_aktiv if frostmodus else self.sicherheit_aktiv
-        self._anheben_nur = (
-            {r["entity_id"] for r in kalt_raeume} if frostmodus else None
-        )
         start_gewuenscht = schutz or (
             not gesperrt and self.heizgrenze_frei and bedarf_ok
         )
@@ -779,8 +975,9 @@ class Heizungsregler:
             not gesperrt and self.heizgrenze_frei and irgendein_bedarf
         )
 
-        # Abgleich mit dem echten Schalter (Bedienung von Hand am Dashboard)
-        if not befehl_frisch:
+        # Abgleich mit dem echten Schalter (Bedienung von Hand am Dashboard).
+        # Fremdschaltungen werden nicht übernommen, sondern zurückgenommen.
+        if art not in (ART_FREMD, ART_OFFEN, ART_WIEDER_DA) and not befehl_frisch:
             if self.phase == PHASE_BLOCK and not schalter_an:
                 self._block_ende(jetzt, False, "Therme von Hand gesperrt")
             elif self.phase != PHASE_BLOCK and schalter_an:
@@ -837,8 +1034,8 @@ class Heizungsregler:
         self._manuell_start = self._manuell_ende = False
 
         im_block = self.phase == PHASE_BLOCK
-        await self._schalte(im_block)
-        await self._anhebungen_pflegen(im_block, jetzt)
+        if art != ART_OFFEN:
+            await self._schalte(im_block)
 
         # Status und Begründung
         if self.letztes_aus:
@@ -1013,9 +1210,15 @@ class Heizungsregler:
             "frostschutz_kalt": self.frost_kalt,
             "frostschutz_raeume": [r["name"] for r in self.raeume_info if r["frostraum"]],
             "kaminofen_bis": _iso(self.kaminofen_bis),
-            "angehobene_raeume": [
-                (self._zustand(eid).attributes.get("friendly_name", eid) if self._zustand(eid) else eid)
-                for eid in self.anhebungen
-            ],
             "letzter_block": self.letzter_block,
+            "doppelsteuerung": self.doppelsteuerung,
+            "fremdschaltung": self.fremdschaltung,
+        }
+
+    def doppel_attribute(self) -> dict[str, Any]:
+        return {
+            "automationen": self.doppel_automationen,
+            "skripte": self.doppel_skripte,
+            "letzte_fremdschaltung": self.fremdschaltung,
+            "fremdschaltung_offen": self.fremd_aktiv,
         }

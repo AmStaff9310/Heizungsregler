@@ -1,12 +1,13 @@
-"""Heizungsregler v2026.12.2 – Blockbetrieb mit Takt-Wächter für eine Gastherme."""
+"""Heizungsregler v2026.12.3 – Blockbetrieb mit Takt-Wächter für eine Gastherme."""
 
 from __future__ import annotations
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.storage import Store
 
-from .const import DOMAIN, PLATFORMS, SPEICHER_VERSION
+from .const import DOMAIN, ENTFALLENE_KEYS, PLATFORMS, SPEICHER_VERSION
 from .regler import Heizungsregler
 
 type HeizungsreglerEntry = ConfigEntry[Heizungsregler]
@@ -14,6 +15,7 @@ type HeizungsreglerEntry = ConfigEntry[Heizungsregler]
 
 async def async_setup_entry(hass: HomeAssistant, entry: HeizungsreglerEntry) -> bool:
     """Regler anlegen, Entitäten laden, dann die erste Auswertung starten."""
+    _entfallene_entitaeten_entfernen(hass, entry)
     regler = Heizungsregler(hass, entry)
     await regler.async_start()
     entry.runtime_data = regler
@@ -39,3 +41,12 @@ async def _optionen_geaendert(hass: HomeAssistant, entry: HeizungsreglerEntry) -
 async def async_remove_entry(hass: HomeAssistant, entry: HeizungsreglerEntry) -> None:
     """Gespeicherten Zustand löschen, wenn der Regler entfernt wird."""
     await Store(hass, SPEICHER_VERSION, f"{DOMAIN}.{entry.entry_id}").async_remove()
+
+
+def _entfallene_entitaeten_entfernen(hass: HomeAssistant, entry: HeizungsreglerEntry) -> None:
+    """Entitäten älterer Versionen, die es nicht mehr gibt, aus dem Register nehmen."""
+    register = er.async_get(hass)
+    alte = {f"{entry.entry_id}_{key}" for key in ENTFALLENE_KEYS}
+    for eintrag in er.async_entries_for_config_entry(register, entry.entry_id):
+        if eintrag.unique_id in alte:
+            register.async_remove(eintrag.entity_id)

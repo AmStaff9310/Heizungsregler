@@ -10,7 +10,7 @@ from pytest_homeassistant_custom_component.common import (
     async_fire_time_changed,
 )
 
-from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.core import Context, HomeAssistant, ServiceCall
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
@@ -150,18 +150,14 @@ async def test_block_ablauf(hass: HomeAssistant, anlage, freezer) -> None:
     assert zustand(hass, FREIGABE) == "on"
     assert zustand(hass, "sensor.heizungsregler_status") == "heizblock"
     assert zustand(hass, "binary_sensor.heizungsregler_heizblock") == "on"
-    # Ventile angehoben: Bad 22→24 (Grenze), Wohnzimmer 21→24
-    assert hass.states.get(BAD).attributes["temperature"] == 24.0
-    assert hass.states.get(WOHN).attributes["temperature"] == 24.0
+    # Raum-Sollwerte fasst der Regler nicht an
+    assert hass.states.get(BAD).attributes["temperature"] == 22.0
+    assert hass.states.get(WOHN).attributes["temperature"] == 21.0
+    assert not [b for b in anlage if b[0] == "climate"]
     # Brenner läuft lange durch
     hass.states.async_set(FLAMME, "on")
     await weiter(hass, freezer, 25)
-    # Räume warm → Ventile zurück, Block endet nach Mindestlaufzeit
-    raum(hass, BAD, 22.1, 24.0, "heating")
-    raum(hass, WOHN, 21.2, 24.0, "heating")
-    await weiter(hass, freezer, 1)
-    assert hass.states.get(BAD).attributes["temperature"] == 22.0
-    assert hass.states.get(WOHN).attributes["temperature"] == 21.0
+    # Räume warm → Block endet nach Mindestlaufzeit
     raum(hass, BAD, 22.1, 22.0, "idle")
     raum(hass, WOHN, 21.2, 21.0, "idle")
     hass.states.async_set(FLAMME, "off")
@@ -187,8 +183,6 @@ async def test_takt_waechter(hass: HomeAssistant, anlage, freezer) -> None:
     status = hass.states.get("sensor.heizungsregler_status")
     assert status.attributes["pause_verlaengerung_min"] == 10
     assert "Takt-Wächter" in status.attributes["letzter_block"]["grund"]
-    # Ventile wieder zurück
-    assert hass.states.get(WOHN).attributes["temperature"] == 21.0
     # Pause 15 + 10 min: nach 20 min noch Pause
     await weiter(hass, freezer, 20)
     assert zustand(hass, FREIGABE) == "off"
@@ -331,28 +325,122 @@ async def test_hand_und_von_hand(hass: HomeAssistant, anlage, freezer) -> None:
     assert zustand(hass, FREIGABE) == "off"
 
 
-async def test_fremde_sollwertaenderung_und_fenster(hass: HomeAssistant, anlage, freezer) -> None:
-    await einrichten(hass)
-    raum(hass, WOHN, 20.0, 21.0, "heating")
-    raum(hass, KUECHE, 20.0, 21.0, "heating")
-    await weiter(hass, freezer, 11)
-    assert hass.states.get(KUECHE).attributes["temperature"] == 24.0
-    # Zeitplan stellt Küche auf 19 → darf nicht überschrieben werden
-    await weiter(hass, freezer, 4)
-    raum(hass, KUECHE, 20.0, 19.0, "idle")
-    # Fenster Wohnzimmer offen (Thermostat aus, Sollwert bleibt 24)
-    raum(hass, WOHN, 19.0, 24.0, "idle", modus="off")
-    await weiter(hass, freezer, 1)
-    await hass.services.async_call(
-        "button", "press", {"entity_id": "button.heizungsregler_block_beenden"}, blocking=True
-    )
-    await weiter(hass, freezer, 1)
-    assert hass.states.get(KUECHE).attributes["temperature"] == 19.0
-    assert hass.states.get(WOHN).attributes["temperature"] == 24.0  # noch aus
-    # Fenster zu → Thermostat kommt mit 24 zurück → wird auf 21 gestellt
-    raum(hass, WOHN, 19.0, 24.0, "heating", modus="heat")
+async def test_alte_anhebungen_werden_zurueckgestellt(hass: HomeAssistant, anlage, freezer, hass_storage) -> None:
+    """Aus 2026.12.2 übrig gebliebene Sollwert-Anhebungen werden aufgeräumt."""
+    entry = MockConfigEntry(domain=DOMAIN, data=DATEN, title="Heizungsregler", entry_id="alt123")
+    key = f"{DOMAIN}.alt123"
+    hass_storage[key] = {
+        "version": 1,
+        "minor_version": 1,
+        "key": key,
+        "data": {
+            "anhebungen": {
+                WOHN: {"orig": 21.0, "boost": 24.0, "zeit": "2026-12-28T07:00:00+00:00"},
+                KUECHE: {"orig": 21.0, "boost": 24.0, "zeit": "2026-12-28T07:00:00+00:00"},
+            }
+        },
+    }
+    raum(hass, WOHN, 20.0, 24.0, "heating")   # steht noch auf dem angehobenen Wert
+    raum(hass, KUECHE, 20.0, 19.0, "idle")    # Zeitplan hat inzwischen umgestellt
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
     await weiter(hass, freezer, 1)
     assert hass.states.get(WOHN).attributes["temperature"] == 21.0
+    assert hass.states.get(KUECHE).attributes["temperature"] == 19.0
+    # danach keine weiteren Sollwert-Befehle
+    anzahl = len([b for b in anlage if b[0] == "climate"])
+    await weiter(hass, freezer, 30)
+    assert len([b for b in anlage if b[0] == "climate"]) == anzahl
+
+
+async def test_fremdschaltung_durch_automation(hass: HomeAssistant, anlage, freezer) -> None:
+    assert await async_setup_component(
+        hass,
+        "automation",
+        {
+            "automation": [
+                {
+                    "alias": "Alte Heizung",
+                    "id": "alt1",
+                    "triggers": [{"trigger": "event", "event_type": "test_alt"}],
+                    "actions": [
+                        {"action": "input_boolean.turn_on", "target": {"entity_id": FREIGABE}}
+                    ],
+                }
+            ]
+        },
+    )
+    await einrichten(hass)
+    await weiter(hass, freezer, 1)
+    doppel = hass.states.get("binary_sensor.heizungsregler_doppelsteuerung")
+    assert doppel.state == "on"
+    assert doppel.attributes["automationen"] == ["Alte Heizung"]
+    # Automation schaltet die Therme frei → wird erkannt und zurückgenommen
+    hass.bus.async_fire("test_alt")
+    await hass.async_block_till_done()
+    await weiter(hass, freezer, 1)
+    assert zustand(hass, FREIGABE) == "off"
+    doppel = hass.states.get("binary_sensor.heizungsregler_doppelsteuerung")
+    fremd = doppel.attributes["letzte_fremdschaltung"]
+    assert fremd["von"] == "Automation „Alte Heizung“"
+    assert fremd["zurueckgenommen"] is True
+    assert zustand(hass, "sensor.heizungsregler_status") == "bereit"
+    # Automation abschalten und Meldung quittieren → keine Doppelsteuerung mehr
+    await hass.services.async_call(
+        "automation", "turn_off", {"entity_id": "automation.alte_heizung"}, blocking=True
+    )
+    await weiter(hass, freezer, 1)
+    assert zustand(hass, "binary_sensor.heizungsregler_doppelsteuerung") == "on"
+    await hass.services.async_call(
+        "button", "press",
+        {"entity_id": "button.heizungsregler_doppelsteuerung_quittieren"}, blocking=True,
+    )
+    await weiter(hass, freezer, 1)
+    assert zustand(hass, "binary_sensor.heizungsregler_doppelsteuerung") == "off"
+
+
+async def test_geraet_selbst_und_person(hass: HomeAssistant, anlage, freezer) -> None:
+    await einrichten(hass)
+    await weiter(hass, freezer, 1)
+    # Gerät schaltet von selbst ein (Taster, App, eigener Zeitplan) → zurück
+    hass.states.async_set(FREIGABE, "on")
+    await hass.async_block_till_done()
+    await weiter(hass, freezer, 1)
+    assert zustand(hass, FREIGABE) == "off"
+    doppel = hass.states.get("binary_sensor.heizungsregler_doppelsteuerung")
+    assert doppel.state == "on"
+    assert "Gerät selbst" in doppel.attributes["letzte_fremdschaltung"]["von"]
+    await hass.services.async_call(
+        "button", "press",
+        {"entity_id": "button.heizungsregler_doppelsteuerung_quittieren"}, blocking=True,
+    )
+    await weiter(hass, freezer, 25)
+    # Person am Dashboard schaltet frei → wird als Block übernommen
+    person = await hass.auth.async_create_user("Steffen")
+    await hass.services.async_call(
+        "input_boolean", "turn_on", {"entity_id": FREIGABE},
+        blocking=True, context=Context(user_id=person.id),
+    )
+    await weiter(hass, freezer, 1)
+    assert zustand(hass, FREIGABE) == "on"
+    assert zustand(hass, "sensor.heizungsregler_status") == "heizblock"
+    assert zustand(hass, "binary_sensor.heizungsregler_doppelsteuerung") == "off"
+
+
+async def test_ruecknahme_abschaltbar(hass: HomeAssistant, anlage, freezer) -> None:
+    await einrichten(hass)
+    await hass.services.async_call(
+        "switch", "turn_off",
+        {"entity_id": "switch.heizungsregler_fremdschaltungen_zurucknehmen"}, blocking=True,
+    )
+    await weiter(hass, freezer, 1)
+    hass.states.async_set(FREIGABE, "on")
+    await hass.async_block_till_done()
+    await weiter(hass, freezer, 1)
+    assert zustand(hass, FREIGABE) == "on"
+    doppel = hass.states.get("binary_sensor.heizungsregler_doppelsteuerung")
+    assert doppel.attributes["letzte_fremdschaltung"]["zurueckgenommen"] is False
 
 
 async def test_neustart_behaelt_zustand(hass: HomeAssistant, anlage, freezer) -> None:
@@ -476,3 +564,21 @@ async def test_wartetext_mit_uhrzeit(hass: HomeAssistant, anlage, freezer) -> No
     await weiter(hass, freezer, 2)
     grund = hass.states.get("sensor.heizungsregler_status").attributes["grund"]
     assert "Freigabe ab" in grund and "10 min" in grund
+
+
+async def test_geraet_wieder_erreichbar_ist_keine_fremdschaltung(hass: HomeAssistant, anlage, freezer) -> None:
+    await einrichten(hass)
+    raum(hass, WOHN, 20.0, 21.0, "heating")
+    raum(hass, KUECHE, 20.0, 21.0, "heating")
+    await weiter(hass, freezer, 11)
+    assert zustand(hass, FREIGABE) == "on"
+    # Shelly kurz weg, kommt nach Stromausfall mit "aus" zurück
+    hass.states.async_set(FREIGABE, "unavailable")
+    await weiter(hass, freezer, 1)
+    hass.states.async_set(FREIGABE, "off")
+    await hass.async_block_till_done()
+    await weiter(hass, freezer, 1)
+    # Regler stellt den Block wieder her, keine Meldung
+    assert zustand(hass, FREIGABE) == "on"
+    assert zustand(hass, "sensor.heizungsregler_status") == "heizblock"
+    assert zustand(hass, "binary_sensor.heizungsregler_doppelsteuerung") == "off"

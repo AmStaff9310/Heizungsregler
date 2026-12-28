@@ -1,4 +1,4 @@
-"""Heizungsregler v2026.12.2 – Knöpfe."""
+"""Heizungsregler v2026.12.3 – Knöpfe."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ async def async_setup_entry(
     hass: HomeAssistant, entry: HeizungsreglerEntry, async_add_entities: AddConfigEntryEntitiesCallback
 ) -> None:
     regler = entry.runtime_data
-    async_add_entities([JetztHeizen(regler), BlockBeenden(regler)])
+    async_add_entities([JetztHeizen(regler), BlockBeenden(regler), DoppelQuittieren(regler)])
 
 
 class JetztHeizen(HeizungsreglerEntity, ButtonEntity):
@@ -39,3 +39,15 @@ class BlockBeenden(HeizungsreglerEntity, ButtonEntity):
 
     async def async_press(self) -> None:
         self.regler.block_beenden()
+
+
+class DoppelQuittieren(HeizungsreglerEntity, ButtonEntity):
+    """Gemeldete Fremdschaltung der Freigabe quittieren."""
+
+    _attr_icon = "mdi:check-decagram"
+
+    def __init__(self, regler) -> None:
+        super().__init__(regler, "doppelsteuerung_quittieren")
+
+    async def async_press(self) -> None:
+        self.regler.fremd_quittieren()

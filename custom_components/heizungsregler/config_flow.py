@@ -1,4 +1,4 @@
-"""Heizungsregler v2026.12.2 – Einrichtung über die Oberfläche."""
+"""Heizungsregler v2026.12.3 – Einrichtung über die Oberfläche."""
 
 from __future__ import annotations
 

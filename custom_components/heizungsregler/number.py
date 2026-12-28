@@ -1,4 +1,4 @@
-"""Heizungsregler v2026.12.2 – Einstellungen als Zahlen."""
+"""Heizungsregler v2026.12.3 – Einstellungen als Zahlen."""
 
 from __future__ import annotations
 

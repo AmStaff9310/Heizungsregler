@@ -1,4 +1,4 @@
-"""Heizungsregler v2026.12.2 – Schalter."""
+"""Heizungsregler v2026.12.3 – Schalter."""
 
 from __future__ import annotations
 

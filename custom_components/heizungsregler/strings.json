@@ -91,12 +91,6 @@
       "pause_max": {
         "name": "Pause höchstens"
       },
-      "ventil_anhebung": {
-        "name": "Ventil-Anhebung"
-      },
-      "ventil_max": {
-        "name": "Ventil-Anhebung bis höchstens"
-      },
       "ziel_starts_tag": {
         "name": "Ziel Starts pro Tag"
       },
@@ -114,9 +108,6 @@
       "regler_aktiv": {
         "name": "Regler aktiv"
       },
-      "ventile_oeffnen": {
-        "name": "Ventile im Heizblock öffnen"
-      },
       "pause_verlaengern": {
         "name": "Pause verlängern bei Takten"
       },
@@ -128,6 +119,9 @@
       },
       "kaminofen_zurueck": {
         "name": "Nach Kaminofen zurück auf Auto"
+      },
+      "fremd_zuruecknehmen": {
+        "name": "Fremdschaltungen zurücknehmen"
       }
     },
     "select": {
@@ -208,6 +202,9 @@
       },
       "takt_ziel_verfehlt": {
         "name": "Takt-Ziel verfehlt"
+      },
+      "doppelsteuerung": {
+        "name": "Doppelsteuerung"
       }
     },
     "button": {
@@ -216,7 +213,16 @@
       },
       "block_beenden": {
         "name": "Block beenden"
+      },
+      "doppelsteuerung_quittieren": {
+        "name": "Doppelsteuerung quittieren"
       }
+    }
+  },
+  "issues": {
+    "doppelsteuerung": {
+      "title": "Doppelsteuerung der Therme",
+      "description": "Außer dem Heizungsregler schalten noch weitere Automationen oder Skripte die Freigabe der Therme ({schalter}): {liste}. Zwei Steuerungen für dieselbe Therme arbeiten gegeneinander. Bitte diese Automationen deaktivieren oder löschen – die Freigabe schaltet nur der Heizungsregler."
     }
   }
 }

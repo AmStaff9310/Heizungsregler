@@ -1,4 +1,4 @@
-"""Heizungsregler v2026.12.2 – Betriebsmodus."""
+"""Heizungsregler v2026.12.3 – Betriebsmodus."""
 
 from __future__ import annotations
 

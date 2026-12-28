@@ -1,6 +1,6 @@
 # Heizungsregler
 
-Version 2026.12.2
+Version 2026.12.3
 
 Eigene Home-Assistant-Integration für eine Gastherme mit Sperrkontakt (z. B. Remeha):
 **Blockbetrieb mit Takt-Wächter** – die Therme läuft in langen Blöcken statt kurz zu takten.
@@ -13,9 +13,15 @@ Eigene Home-Assistant-Integration für eine Gastherme mit Sperrkontakt (z. B. Re
 - **Heizblock:** Mindestlaufzeit, danach Ende, sobald kein Raum mehr Wärme braucht.
 - **Takt-Wächter:** Startet der Brenner im Block zu oft kurz neu, wird der Block beendet und die
   nächste Pause verlängert – das Haus dient als Speicher.
-- **Ventile öffnen:** Im Block wird der Sollwert der Räume mit Bedarf angehoben, damit die Therme
-  ihre Wärme loswird. Danach wird der ursprüngliche Sollwert zurückgestellt. Ändert ein Zeitplan
-  oder ein offenes Fenster den Sollwert, wird nichts überschrieben.
+- **Klare Aufgabenteilung:** Die Therme regelt ihre Vorlauftemperatur selbst (Heizkurve), die
+  Thermostate regeln die Räume. Der Regler fasst weder Vorlauf noch Raum-Sollwerte an – er schaltet
+  nur die Freigabe. (Die Sollwert-Anhebung früherer Versionen ist entfallen; übrig gebliebene
+  Anhebungen werden beim ersten Start zurückgestellt.)
+- **Keine Doppelsteuerung:** Die Freigabe schaltet nur der Regler. Schaltet sie eine Automation,
+  ein Skript, ein Add-on (z. B. Node-RED) oder das Gerät selbst, wird das erkannt, gemeldet und
+  zurückgenommen. Eine Person am Dashboard darf von Hand eingreifen. Automationen und Skripte, die
+  die Freigabe ebenfalls schalten, erscheinen als Reparatur-Hinweis und im Binärsensor
+  „Doppelsteuerung“.
 - **Außentemperatur mit Ersatz:** 12-h-Mittel → Außenfühler → Wetter-Entität.
 - **Sicherheit:** Fällt ein Fühler (z. B. Treppenhaus oben) unter einen Wert, heizt die Therme
   in jedem Modus.

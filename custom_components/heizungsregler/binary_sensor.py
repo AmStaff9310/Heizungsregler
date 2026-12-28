@@ -1,9 +1,10 @@
-"""Heizungsregler v2026.12.2 – Binärsensoren."""
+"""Heizungsregler v2026.12.3 – Binärsensoren."""
 
 from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
@@ -24,6 +25,7 @@ class ReglerBinaerBeschreibung(BinarySensorEntityDescription):
     """Binärsensor mit Wert-Funktion."""
 
     wert: Callable[[Heizungsregler], bool]
+    attribute: Callable[[Heizungsregler], dict[str, Any]] | None = None
 
 
 BINAERSENSOREN: tuple[ReglerBinaerBeschreibung, ...] = (
@@ -48,6 +50,13 @@ BINAERSENSOREN: tuple[ReglerBinaerBeschreibung, ...] = (
         device_class=BinarySensorDeviceClass.PROBLEM,
         wert=lambda r: r.takt_ziel_verfehlt,
     ),
+    ReglerBinaerBeschreibung(
+        key="doppelsteuerung",
+        device_class=BinarySensorDeviceClass.PROBLEM,
+        icon="mdi:call-split",
+        wert=lambda r: r.doppelsteuerung,
+        attribute=lambda r: r.doppel_attribute(),
+    ),
 )
 
 
@@ -70,3 +79,9 @@ class ReglerBinaer(HeizungsreglerEntity, BinarySensorEntity):
     @property
     def is_on(self) -> bool:
         return self.entity_description.wert(self.regler)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        if self.entity_description.attribute is None:
+            return None
+        return self.entity_description.attribute(self.regler)
